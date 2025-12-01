@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+  <system.webServer>
+    <!-- URL Rewrite Rules - CRITICAL for Flutter Web Routing -->
+    <rewrite>
+      <rules>
+        <!-- Rewrite all requests to index.html except for files that exist -->
+        <rule name="Flutter Web Routes" stopProcessing="true">
+          <match url=".*" />
+          <conditions logicalGrouping="MatchAll">
+            <add input="{REQUEST_FILENAME}" matchType="IsFile" negate="true" />
+            <add input="{REQUEST_FILENAME}" matchType="IsDirectory" negate="true" />
+          </conditions>
+          <action type="Rewrite" url="index.html" />
+        </rule>
+      </rules>
+    </rewrite>
+    
+    <!-- MIME Types for Flutter Web -->
+    <staticContent>
+      <mimeMap fileExtension=".json" mimeType="application/json" />
+      <mimeMap fileExtension=".wasm" mimeType="application/wasm" />
+      <mimeMap fileExtension=".js" mimeType="application/javascript" />
+      <mimeMap fileExtension=".woff" mimeType="application/font-woff" />
+      <mimeMap fileExtension=".woff2" mimeType="application/font-woff2" />
+      
+      <!-- Client-side caching for static assets -->
+      <clientCache cacheControlMode="UseMaxAge" cacheControlMaxAge="7.00:00:00" />
+    </staticContent>
+    
+    <!-- HTTP Compression -->
+    <httpCompression>
+      <dynamicTypes>
+        <add mimeType="application/javascript" enabled="true" />
+        <add mimeType="application/json" enabled="true" />
+      </dynamicTypes>
+      <staticTypes>
+        <add mimeType="application/javascript" enabled="true" />
+        <add mimeType="application/json" enabled="true" />
+        <add mimeType="application/wasm" enabled="true" />
+      </staticTypes>
+    </httpCompression>
+    
+    <!-- Security Headers -->
+    <httpProtocol>
+      <customHeaders>
+        <!-- Prevent MIME type sniffing -->
+        <add name="X-Content-Type-Options" value="nosniff" />
+        
+        <!-- Prevent clickjacking -->
+        <add name="X-Frame-Options" value="SAMEORIGIN" />
+        
+        <!-- XSS Protection -->
+        <add name="X-XSS-Protection" value="1; mode=block" />
+        
+        <!-- Referrer Policy -->
+        <add name="Referrer-Policy" value="strict-origin-when-cross-origin" />
+      </customHeaders>
+    </httpProtocol>
+    
+    <!-- Default Document -->
+    <defaultDocument>
+      <files>
+        <clear />
+        <add value="index.html" />
+      </files>
+    </defaultDocument>
+  </system.webServer>
+</configuration>

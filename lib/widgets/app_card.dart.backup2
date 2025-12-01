@@ -1,0 +1,557 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:provider/provider.dart';
+import 'package:file_picker/file_picker.dart';
+import '../../models/app_model.dart';
+import '../../models/app_secret_model.dart';
+import '../../providers/app_provider.dart';
+import '../../constants/app_constants.dart';
+
+class AddEditAppScreen extends StatefulWidget {
+  final AppModel? app; // null for add, non-null for edit
+
+  const AddEditAppScreen({super.key, this.app});
+
+  @override
+  State<AddEditAppScreen> createState() => _AddEditAppScreenState();
+}
+
+class _AddEditAppScreenState extends State<AddEditAppScreen> {
+  final _formKey = GlobalKey<FormState>();
+  
+  // Controllers
+  late TextEditingController _nameController;
+  late TextEditingController _descriptionController;
+  late TextEditingController _customerController;
+  late TextEditingController _techStackController;
+  late TextEditingController _adminUsernameController;
+  late TextEditingController _adminPasswordController;
+  late TextEditingController _ipAddressController;
+  late TextEditingController _portController;
+
+  // State
+  Set<String> _selectedTypes = {AppConstants.appTypeWeb}; // Multi-select types
+  File? _iconFile;
+  File? _apkFile;
+  String? _existingIconUrl;
+  String? _existingApkUrl;
+
+  bool get isEditMode => widget.app != null;
+
+  @override
+  void initState() {
+    super.initState();
+    
+    // Initialize controllers
+    _nameController = TextEditingController(text: widget.app?.name ?? '');
+    _descriptionController = TextEditingController(text: widget.app?.description ?? '');
+    _customerController = TextEditingController(text: widget.app?.customer ?? '');
+    _techStackController = TextEditingController(text: widget.app?.techStack ?? '');
+    _adminUsernameController = TextEditingController();
+    _adminPasswordController = TextEditingController();
+    _ipAddressController = TextEditingController();
+    _portController = TextEditingController();
+
+    if (widget.app != null) {
+      _selectedTypes = widget.app!.types.toSet(); // Load existing types
+      _existingIconUrl = widget.app!.iconUrl;
+      _existingApkUrl = widget.app!.apkUrl;
+
+      // Parse web URL if exists
+      if (widget.app!.webUrl != null) {
+        final parts = widget.app!.webUrl!.split(':');
+        if (parts.length == 2) {
+          _ipAddressController.text = parts[0];
+          _portController.text = parts[1];
+        } else {
+          _ipAddressController.text = widget.app!.webUrl!;
+        }
+      }
+
+      // Load existing secrets if editing
+      _loadExistingSecrets();
+    }
+  }
+
+  Future<void> _loadExistingSecrets() async {
+    if (widget.app != null) {
+      final secret = await context.read<AppProvider>().getAppSecret(widget.app!.id);
+      if (secret != null && mounted) {
+        setState(() {
+          _adminUsernameController.text = secret.adminUsername;
+          _adminPasswordController.text = secret.adminPassword;
+        });
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _descriptionController.dispose();
+    _customerController.dispose();
+    _techStackController.dispose();
+    _adminUsernameController.dispose();
+    _adminPasswordController.dispose();
+    _ipAddressController.dispose();
+    _portController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickIcon() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+      allowMultiple: false,
+    );
+
+    if (result != null && result.files.isNotEmpty) {
+      if (!kIsWeb) {
+        setState(() {
+          _iconFile = File(result.files.first.path!);
+        });
+      } else {
+        // Handle web file picking differently if needed
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('File upload on web requires additional handling'),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _pickApk() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['apk'],
+      allowMultiple: false,
+    );
+
+    if (result != null && result.files.isNotEmpty) {
+      if (!kIsWeb) {
+        setState(() {
+          _apkFile = File(result.files.first.path!);
+        });
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('APK upload is only available on mobile'),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  Future<void> _saveApp() async {
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    // Validate at least one type is selected
+    if (_selectedTypes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please select at least one app type'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    // Validate type-specific fields
+    if (_selectedTypes.contains(AppConstants.appTypeWeb)) {
+      if (_ipAddressController.text.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please enter IP Address for web app'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+    }
+    
+    if (_selectedTypes.contains(AppConstants.appTypeMobile)) {
+      if (!isEditMode && _apkFile == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please select APK file for mobile app'),
+            backgroundColor: Colors.red,
+          ),
+        );
+        return;
+      }
+    }
+
+    // Build web URL
+    String? webUrl;
+    if (_selectedTypes.contains(AppConstants.appTypeWeb)) {
+      webUrl = _portController.text.isNotEmpty
+          ? '${_ipAddressController.text}:${_portController.text}'
+          : _ipAddressController.text;
+    }
+
+    // Create app model
+    final app = AppModel(
+      id: widget.app?.id ?? '',
+      name: _nameController.text.trim(),
+      description: _descriptionController.text.trim(),
+      iconUrl: _existingIconUrl ?? '',
+      types: _selectedTypes.toList(), // Convert Set to List
+      webUrl: webUrl,
+      apkUrl: _existingApkUrl,
+      techStack: _techStackController.text.trim(),
+      customer: _customerController.text.trim(),
+      createdAt: widget.app?.createdAt ?? DateTime.now(),
+    );
+
+    // Create secret model if credentials provided
+    AppSecretModel? secret;
+    if (_adminUsernameController.text.isNotEmpty ||
+        _adminPasswordController.text.isNotEmpty) {
+      secret = AppSecretModel(
+        appId: widget.app?.id ?? '',
+        adminUsername: _adminUsernameController.text.trim(),
+        adminPassword: _adminPasswordController.text.trim(),
+      );
+    }
+
+    // Save app
+    final appProvider = context.read<AppProvider>();
+    bool success;
+
+    if (isEditMode) {
+      success = await appProvider.updateApp(
+        appId: widget.app!.id,
+        app: app,
+        secret: secret,
+        iconFile: _iconFile,
+        apkFile: _apkFile,
+      );
+    } else {
+      success = await appProvider.addApp(
+        app: app,
+        secret: secret,
+        iconFile: _iconFile,
+        apkFile: _apkFile,
+      );
+    }
+
+    if (!mounted) return;
+
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            isEditMode
+                ? AppConstants.successAppUpdated
+                : AppConstants.successAppAdded,
+          ),
+          backgroundColor: Colors.green,
+        ),
+      );
+      Navigator.pop(context);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            appProvider.errorMessage ?? 'Failed to save app',
+          ),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(isEditMode ? 'Edit App' : 'Add New App'),
+      ),
+      body: Form(
+        key: _formKey,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            // General Section
+            Text(
+              'General Information',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // App Name
+            TextFormField(
+              controller: _nameController,
+              decoration: const InputDecoration(
+                labelText: 'App Name *',
+                prefixIcon: Icon(Icons.apps),
+              ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Please enter app name';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+
+            // Description
+            TextFormField(
+              controller: _descriptionController,
+              decoration: const InputDecoration(
+                labelText: 'Description *',
+                prefixIcon: Icon(Icons.description),
+              ),
+              maxLines: 3,
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Please enter description';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+
+            // Customer
+            TextFormField(
+              controller: _customerController,
+              decoration: const InputDecoration(
+                labelText: 'Customer/Owner *',
+                prefixIcon: Icon(Icons.business),
+              ),
+              validator: (value) {
+                if (value == null || value.isEmpty) {
+                  return 'Please enter customer name';
+                }
+                return null;
+              },
+            ),
+            const SizedBox(height: 16),
+
+            // Tech Stack
+            TextFormField(
+              controller: _techStackController,
+              decoration: const InputDecoration(
+                labelText: 'Tech Stack',
+                prefixIcon: Icon(Icons.code),
+                hintText: 'e.g., React, Node.js, MongoDB',
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // App Type Section
+            Text(
+              'App Type',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Select one or both types',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Colors.grey[600],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // Type Checkboxes (Multi-select)
+            Card(
+              child: Column(
+                children: [
+                  CheckboxListTile(
+                    title: const Text('Web Application'),
+                    subtitle: const Text('Accessible via browser'),
+                    secondary: const Icon(Icons.language, color: Colors.blue),
+                    value: _selectedTypes.contains(AppConstants.appTypeWeb),
+                    onChanged: (bool? value) {
+                      setState(() {
+                        if (value == true) {
+                          _selectedTypes.add(AppConstants.appTypeWeb);
+                        } else {
+                          _selectedTypes.remove(AppConstants.appTypeWeb);
+                        }
+                      });
+                    },
+                  ),
+                  const Divider(height: 1),
+                  CheckboxListTile(
+                    title: const Text('Mobile Application'),
+                    subtitle: const Text('Android APK download'),
+                    secondary: const Icon(Icons.android, color: Colors.green),
+                    value: _selectedTypes.contains(AppConstants.appTypeMobile),
+                    onChanged: (bool? value) {
+                      setState(() {
+                        if (value == true) {
+                          _selectedTypes.add(AppConstants.appTypeMobile);
+                        } else {
+                          _selectedTypes.remove(AppConstants.appTypeMobile);
+                        }
+                      });
+                    },
+                  ),
+                ],
+                  ),
+                ),
+              ),
+              
+              // Upload Progress
+              Consumer<AppProvider>(
+                builder: (context, appProvider, _) {
+                  if (appProvider.uploadProgress > 0 &&
+                      appProvider.uploadProgress < 1) {
+                    return Column(
+                      children: [
+                        const SizedBox(height: 8),
+                        LinearProgressIndicator(
+                          value: appProvider.uploadProgress,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${(appProvider.uploadProgress * 100).toStringAsFixed(0)}%',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    );
+                  }
+                  return const SizedBox.shrink();
+                },
+              ),
+            ],
+            const SizedBox(height: 24),
+
+            // App Icon Section
+            Text(
+              'App Icon',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  children: [
+                    if (_iconFile != null)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.file(
+                          _iconFile!,
+                          width: 100,
+                          height: 100,
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                    else if (_existingIconUrl != null && _existingIconUrl!.isNotEmpty)
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Image.network(
+                          _existingIconUrl!,
+                          width: 100,
+                          height: 100,
+                          fit: BoxFit.cover,
+                        ),
+                      )
+                    else
+                      Container(
+                        width: 100,
+                        height: 100,
+                        decoration: BoxDecoration(
+                          color: Colors.grey[300],
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Icon(Icons.image, size: 50),
+                      ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: _pickIcon,
+                      icon: const Icon(Icons.image),
+                      label: const Text('Select Icon'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+
+            // Admin Credentials Section
+            Text(
+              'Admin Credentials (Optional)',
+              style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: Colors.red[700],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'These credentials will only be visible to admin users',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Colors.grey[600],
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            TextFormField(
+              controller: _adminUsernameController,
+              decoration: const InputDecoration(
+                labelText: 'Admin Username',
+                prefixIcon: Icon(Icons.person),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            TextFormField(
+              controller: _adminPasswordController,
+              decoration: const InputDecoration(
+                labelText: 'Admin Password',
+                prefixIcon: Icon(Icons.lock),
+              ),
+              obscureText: true,
+            ),
+            const SizedBox(height: 32),
+
+            // Save Button
+            Consumer<AppProvider>(
+              builder: (context, appProvider, _) {
+                return FilledButton(
+                  onPressed: appProvider.isLoading ? null : _saveApp,
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                  ),
+                  child: appProvider.isLoading
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(
+                          isEditMode ? 'Update App' : 'Add App',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                );
+              },
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
+      ),
+    );
+  }
+}
